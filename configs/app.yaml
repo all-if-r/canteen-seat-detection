@@ -1,0 +1,19 @@
+# Application configuration for "Ada Yang Duduk?"
+# Matches README Section 13 (Configuration Reference).
+
+weights: models/best.pt
+conf_threshold: 0.35
+iou_threshold: 0.5
+imgsz: 960
+seat_width_cm: 50
+min_item_width_cm: 25
+method: gap
+smoothing_seconds: 3
+reservation_classes:
+  - bag
+  - helmet
+  - jacket
+  - laptop
+cleaning_classes:
+  - tableware
+max_upload_mb: 200
