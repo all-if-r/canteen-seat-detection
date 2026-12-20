@@ -1,4 +1,4 @@
-# YOLO11 dataset configuration for "Ada Yang Duduk?"
+# Dataset configuration for "Ada Yang Duduk?" (3 clean classes based on campus canteen footage)
 # Paths are relative to data/dataset (exported from Roboflow in YOLO format).
 
 path: data/dataset
@@ -8,8 +8,5 @@ test: images/test
 
 names:
   0: person
-  1: bag
-  2: helmet
-  3: jacket
-  4: laptop
-  5: tableware
+  1: belonging
+  2: tableware

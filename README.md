@@ -2,7 +2,7 @@
 
 > *"Ada yang duduk?"* — "Is anyone sitting here?"
 
-A computer-vision application that watches a campus canteen through a single fixed camera and tells students, in near real time, **how many seats are free at each table** — including on long shared benches — and which seats are only **"reserved"** with a bag, helmet, or jacket.
+A computer-vision application that watches a campus canteen through a single fixed camera and tells students, in near real time, **how many seats are free at each table** — including on long shared benches — and which seats are only **"reserved"** with personal belongings (bags, jackets, laptops, etc.).
 
 | | |
 |---|---|
@@ -80,7 +80,7 @@ Object detection localizes every person and item, so we can map them onto indivi
 |---|---|---|
 | 🟢 **Free** | Enough empty space for someone to sit | Green |
 | 🔴 **Occupied** | A person is sitting there | Red |
-| 🟡 **Reserved** | Belongings (bag, helmet, jacket, laptop) but no person | Yellow |
+| 🟡 **Reserved** | Personal belongings (bag, jacket, laptop, etc.) on the bench with no person | Yellow |
 | 🔵 **Needs cleaning** | Leftover plates/cups on a table with nobody there | Blue |
 
 - A summary panel: **free seats per table** and **total free seats in the canteen**.
@@ -92,9 +92,9 @@ Object detection localizes every person and item, so we can map them onto indivi
 
 Seat-occupancy detection already exists, mostly for **libraries and offices with individual chairs** (see [References](#20-references)). Public datasets for "empty / occupied / reserved seat" and "leftover plate" also exist on Roboflow Universe. Our project differs in three ways:
 
-1. **Long shared benches (*bangku panjang*).** Indonesian canteens mostly use long benches without individual chairs. We don't classify a fixed "seat"; we **straighten each bench with a perspective transform and find empty gaps wide enough for a person**, then convert the gaps into a free-seat count.
-2. **Local reservation behavior.** Students here commonly reserve with **motorcycle helmets** and **jackets**, which are not in COCO and not in existing seat datasets. We add these as custom classes.
-3. **Indonesian campus canteen data.** Our own footage, filmed from a high angle in a real campus canteen, crowded, with mixed lighting — not a staged office or library scene.
+1. **Chair-agnostic seating zones (*bangku panjang*, individual chairs, and *lesehan* floor seating).** Indonesian campus canteens mix long shared benches, separate chairs, and floor-level *lesehan* seating facing low tables (with no physical chairs at all). Chair-based detectors fail on benches and *lesehan*. Instead, we define each seating strip as a 4-corner zone, **straighten it with a perspective transform, and find empty gaps wide enough for a person**, converting gaps into a free-seat count.
+2. **Three-paradigm detector benchmark + small-object modification.** We compare three distinct detection paradigms on the same campus canteen dataset — **Faster R-CNN ResNet50-FPN v2** (Two-Stage CNN), **YOLO11s** (One-Stage CNN), and **RT-DETR-L** (End-to-End Vision Transformer) — and introduce an architectural modification (**YOLO11s-P2**, adding a stride-4 P2 detection head) to improve detection of distant/small objects (`tableware`, small `belonging`).
+3. **Indonesian campus canteen data.** Our own footage (~50 videos across quiet, medium, and busy hours), filmed from a high angle in a real campus canteen with mixed lighting — not a staged office or library scene.
 
 ---
 
@@ -105,10 +105,9 @@ Seat-occupancy detection already exists, mostly for **libraries and offices with
           │
           ▼
  ┌─────────────────────┐
- │  YOLO11 detector     │  fine-tuned on our canteen data
- │  person, bag, helmet,│
- │  jacket, laptop,     │
- │  tableware           │
+ │  Detector (YOLO11s /│  fine-tuned on our canteen data:
+ │  YOLO11s-P2 /       │  person, belonging, tableware
+ │  RT-DETR / FRCNN)   │
  └─────────┬───────────┘
            ▼
  ┌─────────────────────┐
@@ -137,16 +136,13 @@ Seat-occupancy detection already exists, mostly for **libraries and offices with
 
 ### 4.1 Detection
 
-We start from **YOLO11** (Ultralytics) pretrained on **COCO**, and fine-tune it on our own labeled canteen images.
+We evaluate three distinct detection paradigms — **Faster R-CNN ResNet50-FPN v2** (Two-Stage CNN), **YOLO11s** (One-Stage CNN), and **RT-DETR-L** (End-to-End Vision Transformer) — plus our modified **YOLO11s-P2** (adding a P2/4 high-resolution head for small distant objects). Based on field inspection of our ~50 campus canteen videos, we consolidate reservation items into three balanced classes:
 
 | Class | In COCO? | Why we need it |
 |---|---|---|
 | `person` | Yes | Occupied seats |
-| `bag` | Partly (backpack, handbag) | Reservation item; merged into one class |
-| `helmet` | **No** | Most common local reservation item |
-| `jacket` | **No** | Common reservation item (draped over bench) |
-| `laptop` | Yes | Reservation item |
-| `tableware` | Partly (cup, bowl, bottle) | Plates/cups/bottles → "needs cleaning" |
+| `belonging` | Partly (`backpack`, `handbag`, `laptop`; *not* draped jackets or misc. items) | Seat reservations (bags, jackets/hoodies on benches, laptops, personal items) |
+| `tableware` | Partly (`cup`, `bowl`, `bottle`; *not* plates/trays) | Leftover plates/cups/bottles/trays → "needs cleaning" |
 
 ### 4.2 Seat logic
 
@@ -179,22 +175,25 @@ ada-yang-duduk/
 ├── requirements.txt
 ├── .gitignore
 ├── configs/
-│   ├── data.yaml               # YOLO dataset config (paths + class names)
+│   ├── data.yaml               # YOLO dataset config (paths + 3 class names)
 │   ├── app.yaml                # thresholds, seat width, smoothing, etc.
+│   ├── models/
+│   │   └── yolo11s-p2.yaml     # modified YOLO11s with P2/4 small-object head
 │   └── zones/
 │       └── example_zone.json   # example bench/table zone file
 ├── app/
 │   └── streamlit_app.py        # the user-facing application
 ├── src/
 │   ├── __init__.py
-│   ├── detector.py             # YOLO wrapper (load model, run inference)
+│   ├── detector.py             # unified wrapper (YOLO11/P2, RT-DETR, Faster R-CNN)
 │   ├── zones.py                # load/validate zones, point-in-polygon, homography
 │   ├── seat_logic.py           # gap / slot / capacity methods, statuses
 │   ├── smoothing.py            # temporal smoothing of statuses
 │   ├── visualize.py            # draw boxes, zones, statuses, summary
 │   ├── extract_frames.py       # video → frames, with near-duplicate removal
 │   ├── blur_faces.py           # privacy: blur heads before sharing images
-│   └── evaluate.py             # detection + seat-level evaluation
+│   ├── train_fasterrcnn.py     # Faster R-CNN ResNet50-FPN v2 trainer (YOLO dataset)
+│   └── evaluate.py             # detection + seat-level evaluation across all models
 ├── tools/
 │   └── zone_editor.py          # click bench corners on a frame → zone JSON
 ├── notebooks/
@@ -240,7 +239,7 @@ pip install -r requirements.txt
 
 > 📦 Fine-tuned weights: `<link to GitHub Release / Google Drive>`
 
-If `models/best.pt` is missing, the app falls back to the pretrained `yolo11s.pt` (COCO classes only — no helmet/jacket detection).
+If `models/best.pt` is missing, the app falls back to the pretrained `yolo11s.pt` (COCO classes remapped to `person`, `belonging`, `tableware`; non-COCO items such as draped jackets require fine-tuning).
 
 ---
 
@@ -269,10 +268,10 @@ Then open the URL shown in the terminal (usually http://localhost:8501).
 |---|---|
 | Location | `<canteen name>`, `<campus>` — filmed with permission from `<canteen manager / campus office>` |
 | Camera | Smartphone on a fixed mount, high angle (≈ `<height>` m, looking down ≈ 45°) |
-| Sessions | `<N>` sessions on different days, covering busy (12:00–13:00) and quiet hours |
+| Sessions | ~50 video clips (5–60 s each), covering quiet, medium, and busy hours |
 | Frames | Extracted every `<k>` s, near-duplicates removed → `<N>` images |
 | Labeling tool | Roboflow (exported in YOLO format) |
-| Classes | `person`, `bag`, `helmet`, `jacket`, `laptop`, `tableware` |
+| Classes | `person`, `belonging`, `tableware` |
 | Split | Train / val / test ≈ 70 / 15 / 15, **split by recording session**, not randomly |
 
 **Why split by session?** Consecutive frames from one video are almost identical. A random split would put near-copies in both train and test and inflate the scores. Holding out whole sessions measures how well the model works on a day it has never seen.
@@ -320,7 +319,7 @@ python tools/zone_editor.py --image data/frames/session01/000001.jpg --out confi
 
 In the editor window:
 
-1. For each bench, click its **4 corners** in order: front-left → front-right → back-right → back-left.
+1. For each seating zone (a long bench, a row of separate chairs, or a *lesehan* floor strip alongside a table), click its **4 corners** in order: front-left → front-right → back-right → back-left.
 2. Enter the bench ID, real length in cm, and capacity in the terminal.
 3. Optionally draw table polygons and link them to their benches.
 4. Press **S** to save, **U** to undo the last point, **Q** to quit.
@@ -355,21 +354,31 @@ If the input image size differs from `image_size`, zone coordinates are scaled a
 
 ## 10. Training
 
-Training is done on Google Colab — see [`notebooks/02_train.ipynb`](notebooks/02_train.ipynb). Equivalent command:
+Training is done on Google Colab — see [`notebooks/02_train.ipynb`](notebooks/02_train.ipynb), which supports all three paradigms plus our modified **YOLO11s-P2** on the exact same YOLO-format dataset (`configs/data.yaml`). Equivalent commands:
 
 ```bash
-yolo detect train data=configs/data.yaml model=yolo11s.pt epochs=100 imgsz=960 batch=16 patience=20 seed=42
+# 1. One-Stage CNN: YOLO11s
+yolo detect train data=configs/data.yaml model=yolo11s.pt epochs=100 imgsz=960 batch=16 patience=20 seed=42 flipud=0.0
+
+# 2. Vision Transformer (End-to-End): RT-DETR-L
+yolo detect train data=configs/data.yaml model=rtdetr-l.pt epochs=100 imgsz=640 batch=8 patience=20 seed=42 flipud=0.0
+
+# 3. Two-Stage CNN: Faster R-CNN ResNet50-FPN v2
+python src/train_fasterrcnn.py --data configs/data.yaml --epochs 30 --batch 4 --lr 0.005 --patience 10 --seed 42
+
+# 4. Modified Ablation: YOLO11s-P2 (added stride-4 small-object head + pretrained transfer)
+# Trained via notebooks/02_train.ipynb (MODEL_CHOICE = "yolo11s_p2") using configs/models/yolo11s-p2.yaml
 ```
 
 | Setting | Value | Reason |
 |---|---|---|
-| Base model | `yolo11s.pt` (COCO-pretrained) | Good speed/accuracy balance; `yolo11n` compared in experiments |
-| Image size | 960 | Far tables and small items (cups, helmets) need higher resolution than the default 640 |
-| Epochs | 100, early stopping patience 20 | Small dataset; stop when validation mAP plateaus |
-| Augmentation | Ultralytics defaults (mosaic, HSV, flip) | Covers lighting changes; no vertical flip (camera is always upright) |
+| Models compared | Faster R-CNN ResNet50-FPN v2, YOLO11s, RT-DETR-L, YOLO11s-P2 | Benchmarks Two-Stage CNN vs One-Stage CNN vs Vision Transformer, plus P2 small-object ablation |
+| Image size | 960 (YOLO11s / P2), 640 (RT-DETR-L) | Far tables and small items (`tableware`, small bags) need higher resolution |
+| Epochs | 100 (YOLO/RT-DETR, patience 20); 30 (Faster R-CNN, patience 10) | Early stopping when validation loss/mAP plateaus |
+| Augmentation | Horizontal flip, mosaic & HSV (YOLO/RT-DETR); no vertical flip | Covers lighting changes; camera is always upright |
 | Seed | 42 | Reproducibility |
 
-The best checkpoint is saved to `runs/detect/train/weights/best.pt`; copy it to `models/best.pt`.
+Copy the winning checkpoint to `models/best.pt` (for Streamlit deployment) and keep per-model checkpoints in `models/` for `--compare-weights` evaluation.
 
 ---
 
@@ -402,11 +411,11 @@ We evaluate at two levels.
 
 | # | Comparison | Question |
 |---|---|---|
-| E1 | Pretrained YOLO11 (no training) vs fine-tuned | How much does fine-tuning help, especially for helmet/jacket? |
-| E2 | `yolo11n` vs `yolo11s` | Speed vs accuracy trade-off for real-time use |
-| E3 | Slot vs capacity vs gap method | Which seat-counting method is most accurate on long benches? |
-| E4 | Smoothing on vs off (video) | Does smoothing reduce false "occupied" from passers-by? |
-| E5 | Busy vs quiet hours | How much does crowding (occlusion) hurt accuracy? |
+| E1 | **3 Paradigms:** Faster R-CNN ResNet50-FPN v2 vs. YOLO11s vs. RT-DETR-L (+ COCO pretrained baseline) | Which detection paradigm offers the best accuracy vs. FPS trade-off in a crowded canteen? |
+| E2 | **Ablation:** YOLO11s (vanilla P3–P5) vs. YOLO11s-P2 (added stride-4 P2 head) | Does adding a high-resolution P2 small-object head improve distant `tableware` / `belonging` AP and reduce seat MAE? |
+| E3 | Slot vs. capacity vs. gap method | Which seat-counting method is most accurate on long benches? |
+| E4 | Smoothing on vs. off (video) | Does smoothing reduce false "occupied" from passers-by? |
+| E5 | Busy vs. medium vs. quiet hours | How much does crowding (occlusion) hurt accuracy? |
 
 Qualitative analysis of **success and failure cases** is in [`notebooks/03_evaluate.ipynb`](notebooks/03_evaluate.ipynb) and the technical report.
 
@@ -416,19 +425,21 @@ Qualitative analysis of **success and failure cases** is in [`notebooks/03_evalu
 
 > ⚠️ To be filled in after experiments. Do not report numbers until they come from `src/evaluate.py` on the test set.
 
-**Detection (test set)**
+**Detection (test set — 3 paradigms + YOLO11s-P2 ablation)**
 
-| Model | mAP@0.5 | mAP@0.5:0.95 | FPS (GPU) | FPS (CPU) |
-|---|---|---|---|---|
-| YOLO11s pretrained (COCO classes only) | TBD | TBD | TBD | TBD |
-| YOLO11n fine-tuned | TBD | TBD | TBD | TBD |
-| YOLO11s fine-tuned | TBD | TBD | TBD | TBD |
+| Model | Paradigm | mAP@0.5 | mAP@0.5:0.95 | FPS (GPU) | FPS (CPU) |
+|---|---|---|---|---|---|
+| YOLO11s pretrained (COCO fallback) | One-Stage CNN | TBD | TBD | TBD | TBD |
+| Faster R-CNN ResNet50-FPN v2 (fine-tuned) | Two-Stage CNN | TBD | TBD | TBD | TBD |
+| YOLO11s (fine-tuned) | One-Stage CNN | TBD | TBD | TBD | TBD |
+| RT-DETR-L (fine-tuned) | Vision Transformer | TBD | TBD | TBD | TBD |
+| YOLO11s-P2 (modified, fine-tuned) | One-Stage CNN + P2 Head | TBD | TBD | TBD | TBD |
 
 **Per-class AP@0.5 (best model)**
 
-| person | bag | helmet | jacket | laptop | tableware |
-|---|---|---|---|---|---|
-| TBD | TBD | TBD | TBD | TBD | TBD |
+| person | belonging | tableware |
+|---|---|---|
+| TBD | TBD | TBD |
 
 **Seat availability (test set)**
 
@@ -454,7 +465,7 @@ Qualitative analysis of **success and failure cases** is in [`notebooks/03_evalu
 | `min_item_width_cm` | `25` | Minimum space a reservation item blocks |
 | `method` | `gap` | `gap`, `slot`, or `capacity` |
 | `smoothing_seconds` | `3` | Time a new status must persist before it is shown |
-| `reservation_classes` | `[bag, helmet, jacket, laptop]` | Classes that count as "reserved" |
+| `reservation_classes` | `[belonging]` | Classes that count as "reserved" |
 | `cleaning_classes` | `[tableware]` | Classes that trigger "needs cleaning" |
 | `max_upload_mb` | `200` | Maximum upload size |
 
@@ -551,7 +562,8 @@ Code adapted from external sources is marked in the source file with a comment g
 2. T.-Y. Lin et al. "Microsoft COCO: Common Objects in Context." *ECCV*, 2014.
 3. G. Yang, X. Chang, Z. Wang, M. Yang. "A Serial Dual-Channel Library Occupancy Detection System Based on Faster RCNN." arXiv:2306.16080, 2023.
 4. S. Ren, K. He, R. Girshick, J. Sun. "Faster R-CNN: Towards Real-Time Object Detection with Region Proposal Networks." *NeurIPS*, 2015.
-5. J. Redmon, S. Divvala, R. Girshick, A. Farhadi. "You Only Look Once: Unified, Real-Time Object Detection." *CVPR*, 2016.
+5. Y. Zhao et al. "DETRs Beat YOLOs on Real-time Object Detection (RT-DETR)." *CVPR*, 2024.
+6. J. Redmon, S. Divvala, R. Girshick, A. Farhadi. "You Only Look Once: Unified, Real-Time Object Detection." *CVPR*, 2016.
 6. `<additional related work / datasets used>`
 
 ---

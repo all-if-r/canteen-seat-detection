@@ -8,5 +8,6 @@ __all__ = [
     "visualize",
     "extract_frames",
     "blur_faces",
+    "train_fasterrcnn",
     "evaluate",
 ]

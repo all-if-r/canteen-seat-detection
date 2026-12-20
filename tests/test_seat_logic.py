@@ -80,12 +80,12 @@ def test_full_bench_all_methods() -> None:
 
 
 def test_one_reserved_item() -> None:
-    """A single helmet placed on an empty bench marks a reservation and reduces free seats."""
+    """A single belonging placed on an empty bench marks a reservation and reduces free seats."""
     zones = _make_zones()
-    # Helmet at 25 cm (near left edge): blocks ~[12.5, 37.5] -> left gap 12.5 (0 seats), right gap 262.5 (5 seats)
-    helmet = [_det_at_cm("helmet", center_cm=25.0, width_cm=20.0)]
+    # Belonging at 25 cm (near left edge): blocks ~[12.5, 37.5] -> left gap 12.5 (0 seats), right gap 262.5 (5 seats)
+    item = [_det_at_cm("belonging", center_cm=25.0, width_cm=20.0)]
 
-    gap_res = evaluate_frame_seats(helmet, zones, method="gap")
+    gap_res = evaluate_frame_seats(item, zones, method="gap")
     assert gap_res.benches["A1"].free == 5
     assert gap_res.benches["A1"].occupied == 0
     assert gap_res.benches["A1"].reserved == 1
@@ -93,12 +93,12 @@ def test_one_reserved_item() -> None:
     assert len(gap_res.benches["A1"].intervals) == 1
     assert gap_res.benches["A1"].intervals[0].kind == "reserved"
 
-    slot_res = evaluate_frame_seats(helmet, zones, method="slot")
+    slot_res = evaluate_frame_seats(item, zones, method="slot")
     assert slot_res.benches["A1"].free == 5
     assert slot_res.benches["A1"].reserved == 1
     assert slot_res.benches["A1"].slot_statuses[0] == "reserved"
 
-    cap_res = evaluate_frame_seats(helmet, zones, method="capacity")
+    cap_res = evaluate_frame_seats(item, zones, method="capacity")
     assert cap_res.benches["A1"].free == 5
     assert cap_res.benches["A1"].reserved == 1
 
@@ -120,7 +120,7 @@ def test_detection_outside_all_benches_is_ignored() -> None:
     zones = _make_zones()
     outside = [
         Detection("person", 0.95, (10, 10, 60, 120)),
-        Detection("bag", 0.85, (800, 400, 860, 480)),
+        Detection("belonging", 0.85, (800, 400, 860, 480)),
     ]
     res = evaluate_frame_seats(outside, zones, method="gap")
     assert res.benches["A1"].free == 6
@@ -134,7 +134,7 @@ def test_overlapping_people_and_item_next_to_person() -> None:
     dets = [
         _det_at_cm("person", center_cm=140.0),  # [115, 165]
         _det_at_cm("person", center_cm=160.0),  # [135, 185] -> merged [115, 185]
-        _det_at_cm("bag", center_cm=150.0, width_cm=20.0),  # overlaps person -> not reserved
+        _det_at_cm("belonging", center_cm=150.0, width_cm=20.0),  # overlaps person -> not reserved
     ]
     res = evaluate_frame_seats(dets, zones, method="gap")
     bench = res.benches["A1"]

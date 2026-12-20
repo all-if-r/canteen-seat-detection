@@ -232,7 +232,7 @@ def evaluate_detection(
         )
         return None, []
 
-    if detector.is_coco_model:
+    if detector.is_coco_model or detector.backend == "fasterrcnn":
         assert lbl_dir is not None
         return _evaluate_coco_mapped_detection(detector, img_dir, lbl_dir, conf=conf, iou=iou, imgsz=imgsz)
 
@@ -314,7 +314,7 @@ def evaluate_seat_availability(
     imgsz: int = 960,
     seat_width_cm: float = 50.0,
     min_item_width_cm: float = 25.0,
-    reservation_classes: Sequence[str] = ("bag", "helmet", "jacket", "laptop"),
+    reservation_classes: Sequence[str] = ("belonging",),
     cleaning_classes: Sequence[str] = ("tableware",),
     save_worst_k: int = 10,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:

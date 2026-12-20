@@ -20,6 +20,7 @@ STATUS_COLORS_BGR: dict[str, tuple[int, int, int]] = {
 
 CLASS_COLORS_BGR: dict[str, tuple[int, int, int]] = {
     "person": (60, 76, 231),
+    "belonging": (15, 196, 241),
     "bag": (15, 196, 241),
     "helmet": (0, 165, 255),
     "jacket": (40, 210, 255),
@@ -71,7 +72,7 @@ def draw_detections(
         color = CLASS_COLORS_BGR.get(det.class_name, (200, 200, 200))
         cv2.rectangle(canvas, (x1, y1), (x2, y2), color, thickness)
         label = f"{det.class_name} {det.confidence:.2f}"
-        text_color = (20, 20, 20) if det.class_name in ("bag", "jacket") else (255, 255, 255)
+        text_color = (20, 20, 20) if det.class_name in ("belonging", "bag", "jacket") else (255, 255, 255)
         _draw_label_box(canvas, label, (x1, max(20, y1)), color, text_color=text_color, font_scale=0.5)
     return canvas
 

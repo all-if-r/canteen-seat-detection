@@ -10,10 +10,7 @@ min_item_width_cm: 25
 method: gap
 smoothing_seconds: 3
 reservation_classes:
-  - bag
-  - helmet
-  - jacket
-  - laptop
+  - belonging
 cleaning_classes:
   - tableware
 max_upload_mb: 200

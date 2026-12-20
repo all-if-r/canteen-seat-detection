@@ -15,7 +15,7 @@ from src.zones import (
     project_point_to_bench_cm,
 )
 
-DEFAULT_RESERVATION_CLASSES: tuple[str, ...] = ("bag", "helmet", "jacket", "laptop")
+DEFAULT_RESERVATION_CLASSES: tuple[str, ...] = ("belonging",)
 DEFAULT_CLEANING_CLASSES: tuple[str, ...] = ("tableware",)
 VALID_METHODS: tuple[str, ...] = ("gap", "slot", "capacity")
 
