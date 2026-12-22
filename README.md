@@ -364,7 +364,7 @@ yolo detect train data=configs/data.yaml model=yolo11s.pt epochs=100 imgsz=960 b
 yolo detect train data=configs/data.yaml model=rtdetr-l.pt epochs=100 imgsz=640 batch=8 patience=20 seed=42 flipud=0.0
 
 # 3. Two-Stage CNN: Faster R-CNN ResNet50-FPN v2
-python src/train_fasterrcnn.py --data configs/data.yaml --epochs 30 --batch 4 --lr 0.005 --patience 10 --seed 42
+python src/train_fasterrcnn.py --data configs/data.yaml --epochs 30 --batch 4 --lr 0.0001 --patience 10 --seed 42
 
 # 4. Modified Ablation: YOLO11s-P2 (added stride-4 small-object head + pretrained transfer)
 # Trained via notebooks/02_train.ipynb (MODEL_CHOICE = "yolo11s_p2") using configs/models/yolo11s-p2.yaml
