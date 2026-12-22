@@ -31,5 +31,11 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Local prompt helper
+# Local prompt helper & agent skills
 antigravity_prompt.md
+.agents/
+skills-lock.json
+
+# Node / Web frontend build artifacts
+node_modules/
+web-app/dist/

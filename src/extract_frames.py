@@ -28,6 +28,7 @@ def extract_frames(
     dedupe: bool = False,
     dedupe_threshold: float = 4.0,
     jpg_quality: int = 95,
+    prefix: str = "",
 ) -> dict[str, int]:
     """Extract frames from a video every ``every_seconds`` seconds.
 
@@ -61,35 +62,50 @@ def extract_frames(
     dest = Path(out_dir)
     dest.mkdir(parents=True, exist_ok=True)
 
+    frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     total_frames = 0
     sampled = 0
     kept = 0
     dropped = 0
     last_kept_thumb: np.ndarray | None = None
 
+    def _process_sampled_frame(frame: np.ndarray) -> None:
+        nonlocal sampled, kept, dropped, last_kept_thumb
+        sampled += 1
+        if dedupe:
+            thumb = _downscale_gray(frame)
+            if last_kept_thumb is not None:
+                mad = float(np.mean(np.abs(thumb - last_kept_thumb)))
+                if mad < dedupe_threshold:
+                    dropped += 1
+                    return
+            last_kept_thumb = thumb
+
+        kept += 1
+        fname = f"{prefix}_{kept:06d}.jpg" if prefix else f"{kept:06d}.jpg"
+        out_file = dest / fname
+        cv2.imwrite(str(out_file), frame, [cv2.IMWRITE_JPEG_QUALITY, int(jpg_quality)])
+
     try:
-        while True:
-            ok, frame = cap.read()
-            if not ok:
-                break
-
-            if total_frames % step == 0:
-                sampled += 1
-                if dedupe:
-                    thumb = _downscale_gray(frame)
-                    if last_kept_thumb is not None:
-                        mad = float(np.mean(np.abs(thumb - last_kept_thumb)))
-                        if mad < dedupe_threshold:
-                            dropped += 1
-                            total_frames += 1
-                            continue
-                    last_kept_thumb = thumb
-
-                kept += 1
-                out_file = dest / f"{kept:06d}.jpg"
-                cv2.imwrite(str(out_file), frame, [cv2.IMWRITE_JPEG_QUALITY, int(jpg_quality)])
-
-            total_frames += 1
+        if frame_count > 0:
+            total_frames = frame_count
+            for target_idx in range(0, frame_count, step):
+                cap.set(cv2.CAP_PROP_POS_FRAMES, target_idx)
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    break
+                _process_sampled_frame(frame)
+        else:
+            while True:
+                if total_frames % step == 0:
+                    ok, frame = cap.read()
+                    if not ok or frame is None:
+                        break
+                    _process_sampled_frame(frame)
+                else:
+                    if not cap.grab():
+                        break
+                total_frames += 1
     finally:
         cap.release()
 
@@ -125,6 +141,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=4.0,
         help="Mean absolute difference threshold (0-255) for near-duplicate removal (default: 4.0).",
     )
+    parser.add_argument(
+        "--prefix",
+        type=str,
+        default="",
+        help="Optional filename prefix (e.g. session01 -> session01_000001.jpg).",
+    )
     return parser
 
 
@@ -139,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
         every_seconds=args.every,
         dedupe=args.dedupe,
         dedupe_threshold=args.dedupe_threshold,
+        prefix=args.prefix,
     )
     print(
         f"Done extracting '{args.video}' -> '{args.out}': "
