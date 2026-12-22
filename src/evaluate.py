@@ -236,10 +236,11 @@ def evaluate_detection(
         assert lbl_dir is not None
         return _evaluate_coco_mapped_detection(detector, img_dir, lbl_dir, conf=conf, iou=iou, imgsz=imgsz)
 
+    use_imgsz = 640 if detector.backend == "rtdetr" and imgsz > 640 else imgsz
     metrics = detector.model.val(
         data=str(yaml_path),
         split=split,
-        imgsz=imgsz,
+        imgsz=use_imgsz,
         iou=iou,
         verbose=False,
         plots=False,

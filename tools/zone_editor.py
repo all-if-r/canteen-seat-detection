@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,7 @@ class ZoneEditor:
         self.current_points: list[list[int]] = []
         self.benches: list[dict[str, Any]] = []
         self.tables: list[dict[str, Any]] = []
+        self._prompt_active: bool = False
         self.status_message: str = (
             "BENCH mode: click 4 corners (FL -> FR -> BR -> BL). Keys: T=Table, U=Undo, S=Save, Q=Quit"
         )
@@ -49,69 +51,99 @@ class ZoneEditor:
         arr = np.asarray(pts, dtype=np.float32) * self.display_scale
         return np.round(arr).astype(np.int32)
 
-    def _prompt_bench_metadata(self) -> dict[str, Any] | None:
-        print("\n--- New Bench Completed (4 corners) ---")
+    def _start_bench_prompt_async(self, corners: list[list[int]]) -> None:
+        self._prompt_active = True
+        self.status_message = "INPUT NEEDED IN TERMINAL: Enter Bench ID, length_cm, capacity..."
+
+        def _worker() -> None:
+            try:
+                bench = self._prompt_bench_metadata(corners)
+                if bench is not None:
+                    self.benches.append(bench)
+                    self.status_message = (
+                        f"Added bench '{bench['id']}' ({bench['length_cm']} cm, cap {bench['capacity']})."
+                    )
+                else:
+                    self.status_message = "Bench discarded."
+            finally:
+                self._prompt_active = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _start_table_prompt_async(self, polygon: list[list[int]]) -> None:
+        self._prompt_active = True
+        self.status_message = "INPUT NEEDED IN TERMINAL: Enter Table ID & linked bench IDs..."
+
+        def _worker() -> None:
+            try:
+                table = self._prompt_table_metadata(polygon)
+                if table is not None:
+                    self.tables.append(table)
+                    self.status_message = f"Added table '{table['id']}'."
+                else:
+                    self.status_message = "Table discarded."
+            finally:
+                self._prompt_active = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _prompt_bench_metadata(self, corners: list[list[int]]) -> dict[str, Any] | None:
+        print("\n--- New Bench Completed (4 corners) ---", flush=True)
         default_id = f"B{len(self.benches) + 1}"
         bench_id = input(f"Bench ID [{default_id}]: ").strip() or default_id
         if any(b["id"] == bench_id for b in self.benches):
-            print(f"[ERROR] Duplicate bench ID '{bench_id}'. Discarding this bench.")
+            print(f"[ERROR] Duplicate bench ID '{bench_id}'. Discarding this bench.", flush=True)
             return None
 
-        length_raw = input("Bench length in cm [300]: ").strip() or "300"
-        cap_raw = input("Bench seat capacity [6]: ").strip() or "6"
+        length_raw = input("Bench length in cm [200]: ").strip() or "200"
+        cap_raw = input("Bench seat capacity [4]: ").strip() or "4"
         try:
             length_cm = float(length_raw)
             capacity = int(cap_raw)
             if length_cm <= 0 or capacity < 1:
                 raise ValueError("length_cm must be > 0 and capacity >= 1.")
         except ValueError as exc:
-            print(f"[ERROR] Invalid value ({exc}). Discarding this bench.")
+            print(f"[ERROR] Invalid value ({exc}). Discarding this bench.", flush=True)
             return None
 
         return {
             "id": bench_id,
-            "corners": [list(p) for p in self.current_points],
+            "corners": [list(p) for p in corners],
             "length_cm": length_cm,
             "capacity": capacity,
         }
 
-    def _prompt_table_metadata(self) -> dict[str, Any] | None:
-        if len(self.current_points) < 3:
-            print("[WARN] A table polygon needs at least 3 corners.")
+    def _prompt_table_metadata(self, polygon: list[list[int]]) -> dict[str, Any] | None:
+        if len(polygon) < 3:
+            print("[WARN] A table polygon needs at least 3 corners.", flush=True)
             return None
-        print("\n--- New Table Polygon ---")
+        print("\n--- New Table Polygon ---", flush=True)
         default_id = f"T{len(self.tables) + 1}"
         table_id = input(f"Table ID [{default_id}]: ").strip() or default_id
         if any(t["id"] == table_id for t in self.tables):
-            print(f"[ERROR] Duplicate table ID '{table_id}'. Discarding this table.")
+            print(f"[ERROR] Duplicate table ID '{table_id}'. Discarding this table.", flush=True)
             return None
 
         available = [b["id"] for b in self.benches]
-        print(f"Available bench IDs: {available}")
-        linked_raw = input("Linked bench IDs (comma-separated, e.g. A1,A2): ").strip()
+        print(f"Available bench IDs: {available}", flush=True)
+        linked_raw = input("Linked bench IDs (comma-separated, e.g. B1,B2): ").strip()
         linked = [item.strip() for item in linked_raw.split(",") if item.strip()]
         return {
             "id": table_id,
-            "polygon": [list(p) for p in self.current_points],
+            "polygon": [list(p) for p in polygon],
             "benches": linked,
         }
 
     def _on_mouse(self, event: int, x: int, y: int, _flags: int, _param: Any) -> None:
-        if event != cv2.EVENT_LBUTTONDOWN:
+        if event != cv2.EVENT_LBUTTONDOWN or self._prompt_active:
             return
         pt = self._to_image_coords(x, y)
         self.current_points.append(pt)
 
         if self.mode == "bench" and len(self.current_points) == 4:
-            self._render()
-            cv2.waitKey(1)
-            bench = self._prompt_bench_metadata()
-            if bench is not None:
-                self.benches.append(bench)
-                self.status_message = f"Added bench '{bench['id']}' ({bench['length_cm']} cm, cap {bench['capacity']})."
-            else:
-                self.status_message = "Bench discarded."
+            corners = [list(p) for p in self.current_points]
             self.current_points = []
+            self._start_bench_prompt_async(corners)
         elif self.mode == "table":
             self.status_message = (
                 f"TABLE mode: {len(self.current_points)} point(s). Press C/Enter to close polygon, U to undo."
@@ -179,9 +211,10 @@ class ZoneEditor:
                 cv2.polylines(canvas, [pts], False, color, 2)
 
         # Top HUD banner
-        cv2.rectangle(canvas, (0, 0), (canvas.shape[1], 36), (25, 25, 28), -1)
+        banner_bg = (0, 120, 215) if self._prompt_active else (25, 25, 28)
+        cv2.rectangle(canvas, (0, 0), (canvas.shape[1], 36), banner_bg, -1)
         hud = f"[{self.mode.upper()}] Benches: {len(self.benches)} | Tables: {len(self.tables)} | {self.status_message}"
-        cv2.putText(canvas, hud, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (240, 240, 240), 1, cv2.LINE_AA)
+        cv2.putText(canvas, hud, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (255, 255, 255), 1, cv2.LINE_AA)
         cv2.imshow(WINDOW_NAME, canvas)
 
     def to_dict(self) -> dict[str, Any]:
@@ -210,6 +243,10 @@ class ZoneEditor:
             while True:
                 self._render()
                 key = cv2.waitKey(30) & 0xFF
+                if cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1:
+                    break
+                if self._prompt_active:
+                    continue
                 if key in (ord("q"), ord("Q"), 27):
                     break
                 if key in (ord("t"), ord("T")):
@@ -221,11 +258,12 @@ class ZoneEditor:
                         else "BENCH mode: click 4 corners (FL -> FR -> BR -> BL)."
                     )
                 elif key in (ord("c"), ord("C"), 13) and self.mode == "table":
-                    table = self._prompt_table_metadata()
-                    if table is not None:
-                        self.tables.append(table)
-                        self.status_message = f"Added table '{table['id']}'."
-                    self.current_points = []
+                    if len(self.current_points) >= 3:
+                        poly = [list(p) for p in self.current_points]
+                        self.current_points = []
+                        self._start_table_prompt_async(poly)
+                    else:
+                        self.status_message = "Click at least 3 points before pressing C/Enter."
                 elif key in (ord("u"), ord("U")):
                     if self.current_points:
                         self.current_points.pop()

@@ -34,6 +34,20 @@ class Detection:
         x1, _, x2, y2 = self.xyxy
         return ((x1 + x2) / 2.0, y2)
 
+    def seat_anchor_points(self) -> list[tuple[float, float]]:
+        """Return candidate anchor points for bench assignment.
+
+        For ``person`` detections from oblique camera angles, the box bottom often
+        extends to the person's feet on the floor below the bench plank, so we
+        also test lower-body/hip points along the vertical center line.
+        """
+        x1, y1, x2, y2 = self.xyxy
+        cx = (x1 + x2) / 2.0
+        if self.class_name != "person":
+            return [(cx, y2)]
+        h = max(0.0, y2 - y1)
+        return [(cx, y1 + frac * h) for frac in (1.0, 0.95, 0.90, 0.85, 0.80, 0.75, 0.70, 0.65, 0.60, 0.55, 0.50)]
+
     @property
     def bottom_left(self) -> tuple[float, float]:
         """Return the bottom-left corner ``(x1, y2)`` of the bounding box."""
@@ -148,20 +162,30 @@ def _bench_status(free: int, occupied: int, reserved: int) -> str:
     return "free"
 
 
+def _best_anchor_on_bench(det: Detection, bench: BenchZone) -> tuple[tuple[float, float], float] | None:
+    """Find the best anchor point of ``det`` that falls inside ``bench.corners``."""
+    best: tuple[tuple[float, float], float] | None = None
+    for pt in det.seat_anchor_points():
+        if point_in_polygon(pt, bench.corners):
+            _, y_cm = project_point_to_bench(pt, bench)
+            dist_to_mid = abs(y_cm - 0.5 * bench.depth_cm)
+            if best is None or dist_to_mid < best[1]:
+                best = (pt, dist_to_mid)
+    return best
+
+
 def _assign_detections_to_benches(
     detections: Sequence[Detection],
     benches: Sequence[BenchZone],
 ) -> dict[str, list[Detection]]:
-    """Assign each detection to the best-matching bench containing its bottom-center footprint."""
+    """Assign each detection to the best-matching bench containing its footprint/seat anchor."""
     assigned: dict[str, list[Detection]] = {b.id: [] for b in benches}
     for det in detections:
-        fp = det.bottom_center
         matching: list[tuple[float, BenchZone]] = []
         for bench in benches:
-            if point_in_polygon(fp, bench.corners):
-                _, y_cm = project_point_to_bench(fp, bench)
-                dist_to_mid = abs(y_cm - 0.5 * bench.depth_cm)
-                matching.append((dist_to_mid, bench))
+            hit = _best_anchor_on_bench(det, bench)
+            if hit is not None:
+                matching.append((hit[1], bench))
         if matching:
             matching.sort(key=lambda item: item[0])
             assigned[matching[0][1].id].append(det)
@@ -169,8 +193,10 @@ def _assign_detections_to_benches(
 
 
 def _person_interval_cm(det: Detection, bench: BenchZone, seat_width_cm: float) -> tuple[float, float]:
-    """Compute a person's occupied interval along a bench centered on their footprint."""
-    x_cm = project_point_to_bench_cm(det.bottom_center, bench, clamp=True)
+    """Compute a person's occupied interval along a bench centered on their bench contact point."""
+    hit = _best_anchor_on_bench(det, bench)
+    anchor = hit[0] if hit is not None else det.bottom_center
+    x_cm = project_point_to_bench_cm(anchor, bench, clamp=True)
     half = 0.5 * seat_width_cm
     return (max(0.0, x_cm - half), min(bench.length_cm, x_cm + half))
 
@@ -263,7 +289,9 @@ def compute_bench_slot(
         slot_statuses[idx] = "reserved"
 
     for det in person_dets:
-        x_cm = project_point_to_bench_cm(det.bottom_center, bench, clamp=True)
+        hit = _best_anchor_on_bench(det, bench)
+        anchor = hit[0] if hit is not None else det.bottom_center
+        x_cm = project_point_to_bench_cm(anchor, bench, clamp=True)
         idx = min(bench.capacity - 1, max(0, int(x_cm // slot_width)))
         slot_statuses[idx] = "occupied"
 

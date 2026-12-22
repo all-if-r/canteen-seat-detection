@@ -423,31 +423,33 @@ Qualitative analysis of **success and failure cases** is in [`notebooks/03_evalu
 
 ## 12. Results
 
-> ⚠️ To be filled in after experiments. Do not report numbers until they come from `src/evaluate.py` on the test set.
+> All results below are measured on the held-out test set: detection mAP & GPU FPS on **96 test images (8 unseen videos)** using NVIDIA L4 (`results/eval_test/test_detection_metrics.csv`), CPU FPS on Intel Core i5-10300H (`results/eval_test/cpu_speed_benchmark.csv`), and seat availability on **13 frames × 6 benches = 78 bench evaluations** from `IMG_4671.MOV` (`results/eval_seat/seat_metrics.csv`).
 
 **Detection (test set — 3 paradigms + YOLO11s-P2 ablation)**
 
-| Model | Paradigm | mAP@0.5 | mAP@0.5:0.95 | FPS (GPU) | FPS (CPU) |
+| Model | Paradigm | mAP@0.5 | mAP@0.5:0.95 | FPS (GPU, L4) | FPS (CPU, i5-10300H) |
 |---|---|---|---|---|---|
-| YOLO11s pretrained (COCO fallback) | One-Stage CNN | TBD | TBD | TBD | TBD |
-| Faster R-CNN ResNet50-FPN v2 (fine-tuned) | Two-Stage CNN | TBD | TBD | TBD | TBD |
-| YOLO11s (fine-tuned) | One-Stage CNN | TBD | TBD | TBD | TBD |
-| RT-DETR-L (fine-tuned) | Vision Transformer | TBD | TBD | TBD | TBD |
-| YOLO11s-P2 (modified, fine-tuned) | One-Stage CNN + P2 Head | TBD | TBD | TBD | TBD |
+| YOLO11s pretrained (COCO fallback) | One-Stage CNN | 0.493 | 0.342 | 65.9 | 5.74 |
+| **Faster R-CNN ResNet50-FPN v2 (fine-tuned)** | Two-Stage CNN | **0.662** | **0.402** | 16.0 | 0.21 |
+| YOLO11s (fine-tuned) | One-Stage CNN | 0.568 | 0.315 | **136.3** | **5.58** |
+| RT-DETR-L (fine-tuned) | Vision Transformer | 0.569 | 0.330 | 61.2 | 1.52 |
+| YOLO11s-P2 (modified, fine-tuned) | One-Stage CNN + P2 Head | 0.547 | 0.292 | 90.7 | 2.95 |
 
-**Per-class AP@0.5 (best model)**
+**Per-class AP@0.5 (best detection model: Faster R-CNN ResNet50-FPN v2)**
 
 | person | belonging | tableware |
 |---|---|---|
-| TBD | TBD | TBD |
+| 0.864 | 0.454 | 0.667 |
 
-**Seat availability (test set)**
+**Seat availability (test set — `IMG_4671`, 78 bench evaluations, `models/best.pt` YOLO11s)**
 
-| Method | MAE (seats/bench) | Exact-match accuracy |
-|---|---|---|
-| Slot | TBD | TBD |
-| Capacity | TBD | TBD |
-| Gap (ours) | TBD | TBD |
+| Method | MAE (seats/bench) | Exact-match accuracy | Status accuracy |
+|---|---|---|---|
+| Slot | **0.45** | 57.7% | **89.7%** |
+| Capacity | **0.45** | 57.7% | 89.7% |
+| Gap (ours) | 0.65 | 57.7% | 89.7% |
+
+*Note on Gap vs. Slot/Capacity:* `gap` measures **usable contiguous space** ($\ge 50\text{ cm}$), so when two seated students sit slightly apart on a 200 cm bench (`B5`), `gap` reports 1 contiguous free seat whereas `slot`/`capacity` report 2 seats assuming people shift closer; most remaining error comes from foreground person overlap on `B1` (`MAE 2.00`), while unobscured benches (`B2`, `B3`, `B4`, `B6`) achieve `MAE 0.00–0.38`.
 
 ---
 
