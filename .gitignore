@@ -1,7 +1,7 @@
-# Data and model weights (not committed for privacy and size)
+# Data and temporary/base model weights (trained *_best weights are committed; *.pth uses Git LFS)
 data/
-models/*.pt
-models/*.pth
+models/best.pt
+models/yolo11s.pt
 runs/
 results/
 

@@ -1,7 +1,7 @@
 # Application configuration for "Ada Yang Duduk?"
 # Matches README Section 13 (Configuration Reference).
 
-weights: models/best.pt
+weights: models/yolo11s_best.pt
 conf_threshold: 0.35
 iou_threshold: 0.5
 imgsz: 960
