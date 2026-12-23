@@ -40,3 +40,13 @@ skills-lock.json
 # Node / Web frontend build artifacts
 node_modules/
 web-app/dist/
+*.tsbuildinfo
+
+# Local runtime cache (Ultralytics settings)
+.cache/
+
+# Unused legacy 3D full-canteen assets (kept locally, excluded from Git for repo size)
+web-app/public/hdr/
+web-app/public/textures/
+web-app/public/models/*
+!web-app/public/models/cctv.glb
