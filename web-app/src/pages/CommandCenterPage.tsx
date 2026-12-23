@@ -336,10 +336,14 @@ export function CommandCenterPage() {
       setActiveRoomId(roomId);
       setHighlightedTableId(null);
       const target = evaluatedRooms.find((r) => r.id === roomId);
-      if (target) {
+      const firstCamZone = target?.cameras[0]?.zoneFile;
+      if (firstCamZone) {
         setConfig((prev) => ({
           ...prev,
-          zoneConfigFile: target.defaultZoneFile,
+          zoneConfigFile:
+            prev.zoneConfigFile === "auto" || prev.zoneConfigFile === "none"
+              ? prev.zoneConfigFile
+              : firstCamZone,
         }));
       }
     },

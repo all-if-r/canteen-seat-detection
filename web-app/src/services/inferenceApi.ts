@@ -64,9 +64,10 @@ export const MODEL_SPECS: Record<ModelId, ModelSpec> = {
 };
 
 export const ZONE_CONFIG_FILES: ZoneOption[] = [
-  { id: "none", label: "Detection Only (No Fixed Zone)" },
-  { id: "kantin_img4671.json", label: "kantin_img4671.json (Kantin Utama)" },
-  { id: "example_zone.json", label: "example_zone.json (Semi-Outdoor)" },
+  { id: "auto", label: "Auto-Detect Seats & Tables (Zero-Config)" },
+  { id: "none", label: "Detection Only (No Zones)" },
+  { id: "kantin_img4671.json", label: "kantin_img4671.json (Calibrated)" },
+  { id: "example_zone.json", label: "example_zone.json (Calibrated)" },
 ];
 
 export const DEFAULT_INFERENCE_CONFIG: InferenceConfig = {
@@ -78,7 +79,7 @@ export const DEFAULT_INFERENCE_CONFIG: InferenceConfig = {
   minItemWidthCm: 25,
   smoothingEnabled: true,
   smoothingSeconds: 3,
-  zoneConfigFile: "kantin_img4671.json",
+  zoneConfigFile: "auto",
   showBoxes: true,
   showZonePolygons: true,
   showZoneCoords: false,

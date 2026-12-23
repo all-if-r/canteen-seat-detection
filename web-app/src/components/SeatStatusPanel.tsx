@@ -90,10 +90,12 @@ export function SeatStatusPanel({
           </div>
         </div>
         <div className="det-only-note">
-          Mode <strong>Detection Only</strong> aktif — semua objek terdeteksi ditampilkan
-          langsung tanpa poligon bangku tetap. Pilih file zona (mis.{" "}
-          <code>kantin_img4671.json</code>) di sidebar kiri jika sudut kamera cocok
-          untuk menghitung kursi kosong per meja.
+          Tidak ada poligon kursi/bangku aktif pada frame ini (mode{" "}
+          <strong>Detection Only</strong> atau area lesehan tanpa kursi fisik).
+          Semua objek <code>person</code>, <code>belonging</code>, dan{" "}
+          <code>tableware</code> tetap terdeteksi. Anda juga dapat memilih{" "}
+          <code>Auto-Detect Seats &amp; Tables</code> atau file zona terkalibrasi di
+          sidebar kiri.
         </div>
       </aside>
     );

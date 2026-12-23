@@ -86,17 +86,9 @@ export function ConnectWorkspace({
     void refreshDevices();
   }, [refreshDevices]);
 
-  const handleRoomChange = useCallback(
-    (nextRoomId: string) => {
-      setTargetRoomId(nextRoomId);
-      const roomMeta = ROOM_OPTIONS.find((r) => r.id === nextRoomId);
-      if (roomMeta && zones.some((z) => z.id === roomMeta.defaultZoneFile)) {
-        setZoneFile(roomMeta.defaultZoneFile);
-        onConfigChange({ zoneConfigFile: roomMeta.defaultZoneFile });
-      }
-    },
-    [onConfigChange, zones]
-  );
+  const handleRoomChange = useCallback((nextRoomId: string) => {
+    setTargetRoomId(nextRoomId);
+  }, []);
 
   const handleConnectWebcam = useCallback(async () => {
     setWebcamError(null);

@@ -35,6 +35,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from src.auto_zones import AutoZoneDetector, is_static_camera_sequence
 from src.detector import SeatDetector, load_app_config
 from src.seat_logic import (
     DEFAULT_CLEANING_CLASSES,
@@ -166,20 +167,30 @@ class ModelManager:
 
 
 MODEL_MANAGER = ModelManager()
+AUTO_ZONE_DETECTOR = AutoZoneDetector(MODELS_DIR / "yolo11s.pt", device=ACTIVE_DEVICE)
 
 
 def list_zone_files() -> list[dict[str, Any]]:
-    """Discover all valid zone JSON files in configs/zones/."""
+    """Discover all valid zone JSON files in configs/zones/ plus Auto-Detect & Detection Only."""
     zones_out: list[dict[str, Any]] = [
         {
+            "id": "auto",
+            "label": "Auto-Detect Seats & Tables (Zero-Config)",
+            "camera_id": "auto_detected",
+            "image_size": None,
+            "bench_count": 0,
+            "table_count": 0,
+            "total_capacity": 0,
+        },
+        {
             "id": "none",
-            "label": "Detection Only (No Fixed Zone)",
+            "label": "Detection Only (No Zones)",
             "camera_id": None,
             "image_size": None,
             "bench_count": 0,
             "table_count": 0,
             "total_capacity": 0,
-        }
+        },
     ]
     if not ZONES_DIR.exists():
         return zones_out
@@ -191,7 +202,7 @@ def list_zone_files() -> list[dict[str, Any]]:
             zones_out.append(
                 {
                     "id": path.name,
-                    "label": f"{path.name} ({zc.camera_id} · {len(zc.benches)} benches)",
+                    "label": f"{path.name} (Calibrated · {len(zc.benches)} benches)",
                     "camera_id": zc.camera_id,
                     "image_size": list(zc.image_size),
                     "bench_count": len(zc.benches),
@@ -215,7 +226,7 @@ def parse_config_payload(raw_config: str | None) -> dict[str, Any]:
         "minItemWidthCm": float(APP_CFG.get("min_item_width_cm", 25)),
         "smoothingEnabled": True,
         "smoothingSeconds": float(APP_CFG.get("smoothing_seconds", 3)),
-        "zoneConfigFile": "none",
+        "zoneConfigFile": "auto",
     }
     if not raw_config:
         return defaults
@@ -232,7 +243,7 @@ def parse_config_payload(raw_config: str | None) -> dict[str, Any]:
 
 
 def _load_scaled_zone(zone_file: str | None, width: int, height: int) -> ZoneConfig | None:
-    if not zone_file or zone_file.strip().lower() in ("none", ""):
+    if not zone_file or zone_file.strip().lower() in ("none", "auto", ""):
         return None
     safe_name = Path(zone_file).name
     path = ZONES_DIR / safe_name
@@ -280,6 +291,7 @@ def serialize_frame_evaluation(
     config: dict[str, Any],
     smoother: TemporalSmoother | None = None,
     timestamp: float | None = None,
+    bench_kind_map: dict[str, str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int], list[str]]:
     """Serialize normalized detections and seat/table evaluation to frontend JSON schema."""
     inv_w = 1.0 / max(1, width)
@@ -370,11 +382,12 @@ def serialize_frame_evaluation(
                 ]
                 for pt in b_zone.corners
             ]
+            b_kind = (bench_kind_map or {}).get(b_res.bench_id, "bench")
             benches_list.append(
                 {
                     "id": b_res.bench_id,
                     "tableId": table_id,
-                    "kind": "bench",
+                    "kind": b_kind,
                     "lengthCm": round(float(b_res.length_cm), 1),
                     "capacity": int(b_res.capacity),
                     "free": int(b_res.free),
@@ -391,11 +404,16 @@ def serialize_frame_evaluation(
                 }
             )
 
+        table_kind = (
+            "chair"
+            if benches_list and all(b["kind"] == "chair" for b in benches_list)
+            else "bench"
+        )
         tables_payload.append(
             {
                 "id": table_id,
                 "label": f"Meja {table_id} ({', '.join(t_res.bench_ids)})",
-                "kind": "bench",
+                "kind": table_kind,
                 "benches": benches_list,
                 "free": int(t_res.free),
                 "occupied": int(t_res.occupied),
@@ -466,7 +484,7 @@ def serialize_frame_evaluation(
     return det_payload, tables_payload, class_counts, list(zones.warnings)
 
 
-# Per-camera temporal smoothers for browser webcam live inference
+# Per-camera temporal smoothers & auto-zone cache for live webcam streams
 @dataclass
 class _WebcamSmootherEntry:
     zone_file: str
@@ -474,8 +492,53 @@ class _WebcamSmootherEntry:
     smoother: TemporalSmoother
 
 
+@dataclass
+class _AutoZoneCacheEntry:
+    zones: ZoneConfig
+    kind_map: dict[str, str]
+    image_size: tuple[int, int]
+    updated_at: float
+
+
 _WEBCAM_SMOOTHERS: dict[str, _WebcamSmootherEntry] = {}
 _WEBCAM_SMOOTHERS_LOCK = threading.Lock()
+_AUTO_ZONE_CACHE: dict[str, _AutoZoneCacheEntry] = {}
+_AUTO_ZONE_CACHE_LOCK = threading.Lock()
+
+
+def _get_live_auto_zones(
+    camera_id: str,
+    frame_bgr: np.ndarray,
+    seat_width_cm: float,
+    detections: list[Detection],
+    refresh_interval_sec: float = 2.0,
+) -> tuple[ZoneConfig, dict[str, str]]:
+    h, w = frame_bgr.shape[:2]
+    now = time.monotonic()
+    with _AUTO_ZONE_CACHE_LOCK:
+        cached = _AUTO_ZONE_CACHE.get(camera_id)
+        if (
+            cached is not None
+            and cached.image_size == (w, h)
+            and (now - cached.updated_at) < refresh_interval_sec
+        ):
+            return cached.zones, cached.kind_map
+
+    zones, kind_map = AUTO_ZONE_DETECTOR.build_zones_for_image(
+        frame_bgr,
+        seat_width_cm=seat_width_cm,
+        person_detections=detections,
+        conf=0.25,
+        imgsz=512 if ACTIVE_DEVICE == "cpu" else 640,
+    )
+    with _AUTO_ZONE_CACHE_LOCK:
+        _AUTO_ZONE_CACHE[camera_id] = _AutoZoneCacheEntry(
+            zones=zones,
+            kind_map=kind_map,
+            image_size=(w, h),
+            updated_at=now,
+        )
+    return zones, kind_map
 
 
 def _get_webcam_smoother(camera_id: str, zone_file: str, smoothing_seconds: float) -> TemporalSmoother:
@@ -542,9 +605,19 @@ def _stream_worker_loop(worker: StreamWorker, cap: cv2.VideoCapture) -> None:
                     imgsz=use_imgsz,
                 )
 
-            zone_file = str(cfg.get("zoneConfigFile", "none"))
+            zone_file = str(cfg.get("zoneConfigFile", "auto"))
             smooth_sec = float(cfg.get("smoothingSeconds", 3.0))
-            zones = _load_scaled_zone(zone_file, w, h)
+            kind_map: dict[str, str] | None = None
+            if zone_file.strip().lower() == "auto":
+                zones, kind_map = _get_live_auto_zones(
+                    camera_id=worker.stream_id,
+                    frame_bgr=frame,
+                    seat_width_cm=float(cfg.get("seatWidthCm", 50.0)),
+                    detections=detections,
+                    refresh_interval_sec=4.0,
+                )
+            else:
+                zones = _load_scaled_zone(zone_file, w, h)
             if smoother is None or zone_file != last_zone_key or abs(smooth_sec - last_smooth_sec) > 1e-6:
                 smoother = TemporalSmoother(smoothing_seconds=max(0.0, smooth_sec))
                 last_zone_key = zone_file
@@ -558,6 +631,7 @@ def _stream_worker_loop(worker: StreamWorker, cap: cv2.VideoCapture) -> None:
                 config=cfg,
                 smoother=smoother,
                 timestamp=time.monotonic(),
+                bench_kind_map=kind_map,
             )
 
             ok_jpg, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
@@ -659,7 +733,19 @@ async def infer_image(
             imgsz=use_imgsz,
         )
 
-    zones = _load_scaled_zone(cfg.get("zoneConfigFile"), w, h)
+    zone_file = str(cfg.get("zoneConfigFile", "auto")).strip()
+    kind_map: dict[str, str] | None = None
+    if zone_file.lower() == "auto":
+        zones, kind_map = AUTO_ZONE_DETECTOR.build_zones_for_image(
+            image,
+            seat_width_cm=float(cfg.get("seatWidthCm", 50.0)),
+            person_detections=detections,
+            conf=0.24,
+            imgsz=640 if ACTIVE_DEVICE == "cpu" else 960,
+        )
+    else:
+        zones = _load_scaled_zone(zone_file, w, h)
+
     det_payload, tables_payload, class_counts, zone_warnings = serialize_frame_evaluation(
         detections=detections,
         width=w,
@@ -667,6 +753,7 @@ async def infer_image(
         zones=zones,
         config=cfg,
         smoother=None,
+        bench_kind_map=kind_map,
     )
 
     fps = round(1000.0 / max(1.0, infer_ms), 1)
@@ -747,7 +834,33 @@ async def infer_video(
             duration_sec = 0.0
             indices = list(range(0, cap_frames * int(max(1, round(video_fps / desired_fps))), int(max(1, round(video_fps / desired_fps)))))
 
+        zone_file = str(cfg.get("zoneConfigFile", "auto")).strip()
+        is_auto_zone = zone_file.lower() == "auto"
         zones: ZoneConfig | None = None
+        kind_map: dict[str, str] | None = None
+        auto_is_static = True
+
+        # For Auto-Detect on video, probe up to 4 evenly spaced frames first to detect
+        # static vs moving camera & build consensus zero-flicker zones for static cameras.
+        if is_auto_zone and indices:
+            probe_count = min(4, len(indices))
+            probe_idxs = sorted({indices[int(round(i))] for i in np.linspace(0, len(indices) - 1, probe_count)})
+            probe_frames: list[np.ndarray] = []
+            for pidx in probe_idxs:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, pidx)
+                ok_p, pframe = cap.read()
+                if ok_p and pframe is not None:
+                    probe_frames.append(pframe)
+            if probe_frames:
+                auto_is_static = is_static_camera_sequence(probe_frames)
+                if auto_is_static:
+                    zones, kind_map = AUTO_ZONE_DETECTOR.build_consensus_zones_for_frames(
+                        probe_frames,
+                        seat_width_cm=float(cfg.get("seatWidthCm", 50.0)),
+                        conf=0.25,
+                        imgsz=640,
+                    )
+
         smoother = TemporalSmoother(smoothing_seconds=max(0.0, float(cfg.get("smoothingSeconds", 3.0))))
         frames_out: list[dict[str, Any]] = []
         latencies: list[float] = []
@@ -762,8 +875,6 @@ async def infer_video(
             fh, fw = frame.shape[:2]
             if width == 0 or height == 0:
                 width, height = fw, fh
-            if zones is None and cfg.get("zoneConfigFile") not in (None, "", "none"):
-                zones = _load_scaled_zone(cfg.get("zoneConfigFile"), fw, fh)
 
             t_sec = round(fidx / video_fps, 3)
             with infer_lock:
@@ -775,14 +886,32 @@ async def infer_video(
                 )
             latencies.append(infer_ms)
 
+            frame_zones = zones
+            frame_kind_map = kind_map
+            use_smoother: TemporalSmoother | None = smoother
+
+            if is_auto_zone and not auto_is_static:
+                frame_zones, frame_kind_map = AUTO_ZONE_DETECTOR.build_zones_for_image(
+                    frame,
+                    seat_width_cm=float(cfg.get("seatWidthCm", 50.0)),
+                    person_detections=detections,
+                    conf=0.25,
+                    imgsz=512 if ACTIVE_DEVICE == "cpu" else 640,
+                )
+                use_smoother = None
+            elif not is_auto_zone and zones is None and zone_file.lower() not in ("", "none"):
+                zones = _load_scaled_zone(zone_file, fw, fh)
+                frame_zones = zones
+
             det_payload, tables_payload, class_counts, zw = serialize_frame_evaluation(
                 detections=detections,
                 width=fw,
                 height=fh,
-                zones=zones,
+                zones=frame_zones,
                 config=cfg,
-                smoother=smoother,
+                smoother=use_smoother,
                 timestamp=t_sec,
+                bench_kind_map=frame_kind_map,
             )
             if zw and not zone_warnings:
                 zone_warnings = zw
@@ -860,8 +989,19 @@ async def infer_live_frame(
             imgsz=use_imgsz,
         )
 
-    zone_file = str(cfg.get("zoneConfigFile", "none"))
-    zones = _load_scaled_zone(zone_file, w, h)
+    zone_file = str(cfg.get("zoneConfigFile", "auto")).strip()
+    kind_map: dict[str, str] | None = None
+    if zone_file.lower() == "auto":
+        zones, kind_map = _get_live_auto_zones(
+            camera_id=camera_id,
+            frame_bgr=frame,
+            seat_width_cm=float(cfg.get("seatWidthCm", 50.0)),
+            detections=detections,
+            refresh_interval_sec=2.0,
+        )
+    else:
+        zones = _load_scaled_zone(zone_file, w, h)
+
     smoother = _get_webcam_smoother(
         camera_id=camera_id,
         zone_file=zone_file,
@@ -876,6 +1016,7 @@ async def infer_live_frame(
         config=cfg,
         smoother=smoother,
         timestamp=time.monotonic(),
+        bench_kind_map=kind_map,
     )
 
     fps = round(1000.0 / max(1.0, infer_ms), 1)

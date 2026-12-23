@@ -127,7 +127,7 @@ function LiveWebcamVideo({
 
         const effectiveCfg: InferenceConfig = {
           ...configRef.current,
-          zoneConfigFile: zoneRef.current || configRef.current.zoneConfigFile,
+          zoneConfigFile: configRef.current.zoneConfigFile || zoneRef.current,
         };
         const res = await inferLiveWebcamFrame(blob, cameraId, effectiveCfg);
         if (!cancelled) {
